@@ -8,9 +8,9 @@ High Dynamic Resolution 4k Satellite Image desktop Wallpapers. It is outputting 
 Some results which in the browser will only look good on a HDR display in Chrome (Firefox does not support JXL HDR at the moment).
 They can't render in the markdown, so you'll have to download them to look at them.
 
-[sahara](./examples/sahara.jxl)
-[bahamas-tongue-of-the-ocean](./examples/bahamas-tongue-of-the-ocean.jxl)
-[sundarbans](./examples/sundarbans.jxl)
-[carribean](./examples/carribean.jxl)
-[namibia](./examples/namibia-too-high-contrast.jxl)
+![sahara](./examples/sahara.jxl)
+![bahamas-tongue-of-the-ocean](./examples/bahamas-tongue-of-the-ocean.jxl)
+![sundarbans](./examples/sundarbans.jxl)
+![carribean](./examples/carribean.jxl)
+![namibia](./examples/namibia-too-high-contrast.jxl)
 
