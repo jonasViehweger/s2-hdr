@@ -1,0 +1,10 @@
+data/
+out/
+.venv/
+__pycache__/
+wasm/jxl/libjxl/
+wasm/jxl/build/
+wasm/jxl/.emcache/
+node_modules/
+web/dist/
+.wrangler/

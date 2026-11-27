@@ -1,0 +1,22 @@
+# Production: one Cloudflare Worker on hdr.nadir.earth serves the built site (dist/) as static
+# assets and runs the CDSE login proxy (../proxy/worker.js) under /cdse-auth/*.
+# Static asset requests are free and unlimited; only /cdse-auth/* invokes the Worker
+# (free plan: 100k requests/day). Deploy with `npm run deploy` (builds first).
+name = "hdr-nadir-earth"
+main = "../proxy/worker.js"
+compatibility_date = "2026-11-01"
+workers_dev = false
+
+[assets]
+directory = "./dist"
+binding = "ASSETS"
+run_worker_first = ["/cdse-auth/*"]
+
+[[routes]]
+pattern = "hdr.nadir.earth"
+custom_domain = true
+
+[vars]
+# Origins allowed to use the login proxy. The site itself is same-origin, but browsers still send
+# Origin on POST, so it must be listed.
+ALLOWED_ORIGINS = "https://hdr.nadir.earth"

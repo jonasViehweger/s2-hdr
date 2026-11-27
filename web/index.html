@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Sentinel-2 HDR wallpapers</title>
+  <link rel="stylesheet" href="/src/style.css" />
+</head>
+<body data-stage="explore">
+  <aside>
+    <header>
+      <h1>Sentinel-2 HDR wallpaper</h1>
+      <div id="account">
+        <button id="login">Log in to CDSE</button>
+        <span id="user"></span> <button id="logout" class="link" hidden>Log out</button>
+        <div id="device" hidden>
+          <p>Approve this code on the CDSE page that just opened:</p>
+          <p id="device-code">…</p>
+          <p class="info small"><a id="device-link" target="_blank" rel="noopener">Open the CDSE login page</a>
+            if no tab opened. Waiting for approval… <button id="device-cancel" class="link">Cancel</button></p>
+        </div>
+      </div>
+    </header>
+
+    <!-- 1. Explore -->
+    <section class="explore">
+      <h2>Acquisition</h2>
+      <div class="seg" role="radiogroup" aria-label="Processing level">
+        <label><input type="radio" name="level" value="L1C" checked /> L1C <small>top of atmosphere</small></label>
+        <label><input type="radio" name="level" value="L2A" /> L2A <small>surface</small></label>
+      </div>
+      <div class="date-nav">
+        <button id="prev" title="Previous acquisition (←)">◀</button>
+        <input id="date" type="date" />
+        <button id="next" title="Next acquisition (→)">▶</button>
+      </div>
+      <p id="acq" class="info">—</p>
+
+      <h2>Wallpaper</h2>
+      <label>Aspect <select id="aspect"></select></label>
+      <label>Resolution <select id="size"></select></label>
+      <p id="footprint" class="info">—</p>
+      <p id="warn" class="warn" hidden></p>
+      <button id="lock" class="primary" disabled>Lock in &amp; preview</button>
+      <p id="tiles" class="info small"></p>
+    </section>
+
+    <!-- 2./3. Preview + export -->
+    <section class="preview">
+      <p id="locked" class="info"></p>
+      <h2 class="with-action">Look <button id="reset" title="Back to the selected preset (double-click a slider to reset just that one)">Reset</button></h2>
+      <label>Preset <select id="preset"></select></label>
+      <p id="modified" class="info small" hidden>modified from preset</p>
+      <label>Gain <output for="gain"></output><input id="gain" type="range" min="0.5" max="6" step="0.05" /></label>
+      <label>Gamma <output for="gamma"></output><input id="gamma" type="range" min="0.8" max="3" step="0.05" /></label>
+      <label>Saturation <output for="saturation"></output><input id="saturation" type="range" min="0" max="2" step="0.05" /></label>
+      <label>SDR white (nits) <output for="white"></output><input id="white" type="range" min="80" max="400" step="1" /></label>
+      <label>Shoulder start (nits) <output for="knee"></output><input id="knee" type="range" min="100" max="1000" step="10" /></label>
+      <label>Peak (nits) <output for="peak"></output><input id="peak" type="range" min="400" max="4000" step="50" /></label>
+
+      <h2>Colour</h2>
+      <label>Band → colour mapping <select id="colour"></select></label>
+      <label>Red balance (B04) <output for="bal4"></output><input id="bal4" type="range" min="0.5" max="1.5" step="0.01" /></label>
+      <label>Green balance (B03) <output for="bal3"></output><input id="bal3" type="range" min="0.5" max="1.5" step="0.01" /></label>
+      <label>Blue balance (B02) <output for="bal2"></output><input id="bal2" type="range" min="0.5" max="1.5" step="0.01" /></label>
+      <details id="matrix-details">
+        <summary>Advanced: band → XYZ matrix</summary>
+        <p class="info small">XYZ = matrix · (weights × balance × [B02, B03, B04]). Editing switches the mapping to “Custom”.</p>
+        <table id="matrix"><thead><tr><th></th><th>B02</th><th>B03</th><th>B04</th></tr></thead><tbody></tbody></table>
+        <p id="weights" class="info small"></p>
+      </details>
+      <details>
+        <summary>JPEG XL settings</summary>
+        <label>Distance (0 = lossless) <input id="distance" type="number" min="0" max="5" step="0.1" value="1" /></label>
+        <label>Effort (1–9) <input id="effort" type="number" min="1" max="9" step="1" value="7" /></label>
+      </details>
+      <p id="hdrwarn" class="warn" hidden></p>
+      <div class="buttons">
+        <button id="back">◀ Back to map</button>
+        <button id="export" class="primary">Export</button>
+      </div>
+      <p id="downloads"></p>
+    </section>
+
+    <pre id="log"></pre>
+  </aside>
+
+  <main>
+    <div id="map"></div>
+    <div id="frame"><span id="frame-label"></span></div>
+    <div id="viewer">
+      <img id="hdr" alt="" />
+      <canvas id="sdr"></canvas>
+      <div id="busy"></div>
+    </div>
+  </main>
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>

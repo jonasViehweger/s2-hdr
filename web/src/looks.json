@@ -1,0 +1,54 @@
+{
+  "_doc": "Shared by web/src/pipeline.js and render.py. Colour mappings turn band reflectance into CIE XYZ (D65): XYZ = matrix . (weights * balance * [B02, B03, B04]). Matrix rows are X, Y, Z; columns are B02, B03, B04. Looks are complete parameter sets; `colour` names a mapping.",
+  "colours": {
+    "sovdat": {
+      "label": "Sovdat et al. XYZ fit (Sentinel Hub natural colour)",
+      "weights": [1.0, 0.939, 0.779],
+      "matrix": [
+        [0.268, 0.361, 0.371],
+        [0.240, 0.587, 0.174],
+        [1.463, -0.427, -0.043]
+      ]
+    },
+    "srgb": {
+      "label": "Bands as sRGB primaries (classic true colour)",
+      "weights": [1.0, 1.0, 1.0],
+      "matrix": [
+        [0.1804375, 0.3575761, 0.4124564],
+        [0.0721750, 0.7151522, 0.2126729],
+        [0.9503041, 0.1191920, 0.0193339]
+      ]
+    },
+    "rec2020": {
+      "label": "Bands as Rec.2020 primaries (wide gamut)",
+      "weights": [1.0, 1.0, 1.0],
+      "matrix": [
+        [0.1688810, 0.1446169, 0.6369580],
+        [0.0593017, 0.6779981, 0.2627002],
+        [1.0609851, 0.0280727, 0.0]
+      ]
+    }
+  },
+  "looks": {
+    "natural": {
+      "label": "Natural (as seen from orbit)",
+      "colour": "sovdat", "gain": 2.5, "gamma": 1.15, "saturation": 1.0,
+      "white": 203, "knee": 400, "peak": 1000
+    },
+    "punchy": {
+      "label": "Punchy (Sentinel Hub natural colour)",
+      "colour": "sovdat", "gain": 2.5, "gamma": 2.2, "saturation": 1.0,
+      "white": 203, "knee": 203, "peak": 1000
+    },
+    "classic": {
+      "label": "Classic true colour",
+      "colour": "srgb", "gain": 2.5, "gamma": 1.6, "saturation": 1.0,
+      "white": 203, "knee": 300, "peak": 1000
+    },
+    "vivid": {
+      "label": "Vivid (wide gamut)",
+      "colour": "rec2020", "gain": 2.5, "gamma": 1.4, "saturation": 1.0,
+      "white": 203, "knee": 300, "peak": 1000
+    }
+  }
+}
