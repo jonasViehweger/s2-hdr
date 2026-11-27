@@ -6,7 +6,6 @@ High Dynamic Resolution 4k Satellite Image desktop Wallpapers. It is outputting 
 100% vibe coded, please don't expect much.
 
 Some results which in the browser will only look good on a HDR display in Chrome (Firefox does not support JXL HDR at the moment).
-They can't render in the markdown, so you'll have to download them to look at them.
 
 ![sahara](./examples/sahara.jxl)
 ![bahamas-tongue-of-the-ocean](./examples/bahamas-tongue-of-the-ocean.jxl)
