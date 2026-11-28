@@ -1,8 +1,16 @@
-# Cloudflare static assets headers (copied into dist/ by Vite).
+# Cloudflare static assets headers (copied into dist/ by Vite). Not applied to /cdse-auth/*,
+# which the Worker answers itself.
+
 # Vite puts a content hash in every file name under /assets/, so they never change.
 /assets/*
   Cache-Control: public, max-age=31536000, immutable
 
+# CSP: code only from this site ('wasm-unsafe-eval' for the JPEG XL encoder); network access
+# only to this site, the openEO backend, the STAC catalogue and the OpenStreetMap tiles.
+# That limits what an injected script could load or where it could send an access token.
 /*
+  Content-Security-Policy: default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; style-src 'self'; img-src 'self' data: blob: https://tile.openstreetmap.org; connect-src 'self' https://openeosh.dataspace.copernicus.eu https://stac.dataspace.copernicus.eu; font-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
+  X-Frame-Options: DENY
   X-Content-Type-Options: nosniff
   Referrer-Policy: strict-origin-when-cross-origin
+  Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=()

@@ -17,7 +17,11 @@ const devAuthProxy = {
           body: ['GET', 'HEAD'].includes(req.method) ? undefined : Buffer.concat(chunks),
         });
         const response = await authProxy.fetch(request, { ALLOWED_ORIGINS: origin });
-        res.writeHead(response.status, Object.fromEntries(response.headers));
+        // Set-Cookie must stay separate headers (Object.fromEntries would merge them)
+        const headers = Object.fromEntries([...response.headers].filter(([k]) => k !== 'set-cookie'));
+        const cookies = response.headers.getSetCookie();
+        if (cookies.length) headers['set-cookie'] = cookies;
+        res.writeHead(response.status, headers);
         res.end(Buffer.from(await response.arrayBuffer()));
       } catch (e) {
         res.writeHead(502, { 'Content-Type': 'application/json' });
@@ -29,6 +33,8 @@ const devAuthProxy = {
 
 export default defineConfig({
   plugins: [devAuthProxy],
+  // drop oidc-client from the bundle (see src/oidc-client-stub.js)
+  resolve: { alias: { 'oidc-client': new URL('./src/oidc-client-stub.js', import.meta.url).pathname } },
   server: { port: 1410, strictPort: true },
   worker: { format: 'es' },
   optimizeDeps: { exclude: ['./src/wasm/jxl_enc.js'] },

@@ -188,7 +188,7 @@ function setSession(session) {
   if (!had && session) mapApi.refresh(); // tiles requested while logged out are blank
   updateLock();
 }
-const auth = new Auth(setSession, (text) => log(`Note: ${text}`));
+const auth = new Auth(setSession);
 let loginAbort = null;
 
 $('login').onclick = async () => {
@@ -199,6 +199,7 @@ $('login').onclick = async () => {
   $('login').hidden = true;
   $('device').hidden = false;
   $('device-code').textContent = '…';
+  $('device-site').textContent = location.host;
   $('device-link').removeAttribute('href');
   try {
     await auth.login({
