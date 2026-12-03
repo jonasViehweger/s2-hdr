@@ -145,6 +145,11 @@ export function buildXmp(info) {
   const params = {
     gain: p.gain, gamma: p.gamma, saturation: p.saturation, white: p.white, knee: p.knee, peak: p.peak,
     weights: p.weights.map((v) => r(v)), matrix: p.matrix.map((row) => row.map((v) => r(v))),
+    ...(p.mix && p.mix !== 'natural' ? { mix: p.mix } : {}),
+    ...(p.customRgb ? { customRgb: p.customRgb } : {}),
+    ...(p.stretch ? { stretch: p.stretch } : {}),
+    ...(p.pansharpen ? { pansharpen: p.pansharpen } : {}),
+    ...(p.dispersion ? { dispersion: p.dispersion } : {}),
   };
   const li = (v) => `<rdf:li>${esc(v)}</rdf:li>`;
   const alt = (v) => `<rdf:Alt><rdf:li xml:lang="x-default">${esc(v)}</rdf:li></rdf:Alt>`;

@@ -4,6 +4,7 @@ import { buildExif, buildXmp } from './metadata.js';
 import { createMap, frameFootprint, MIN_S2_ZOOM } from './map.js';
 import { findAcquisition, describeDay, addDays } from './stac.js';
 import { ASPECTS, MAX_PIXELS, MAX_SIDE } from './presets.js';
+import { ALL_BANDS } from './mixes.js';
 import { initLook } from './look-ui.js';
 
 const $ = (id) => document.getElementById(id);
@@ -44,9 +45,18 @@ const { map } = mapApi;
 // ---------------------------------------------------------------- aspect / size
 for (const [name] of ASPECTS) $('aspect').add(new Option(name, name));
 $('aspect').value = ASPECTS.find(([, sizes]) => sizes.some(([w, h]) => `${w}x${h}` === hash.get('size')))?.[0] ?? '16:9';
+function sizeLabel(w, h) {
+  const long = Math.max(w, h);
+  const tag = w === 6016 && h === 3384 ? ' · 6K XDR'
+    : long >= 6000 ? ' · 6K'
+    : long >= 5120 ? ' · 5K'
+    : long >= 3840 ? ' · 4K'
+    : '';
+  return `${w} × ${h}${tag}`;
+}
 function fillSizes(keep) {
   const sizes = ASPECTS.find(([n]) => n === $('aspect').value)[1];
-  $('size').replaceChildren(...sizes.map(([w, h]) => new Option(`${w} × ${h}`, `${w}x${h}`)));
+  $('size').replaceChildren(...sizes.map(([w, h]) => new Option(sizeLabel(w, h), `${w}x${h}`)));
   $('size').value = sizes.some(([w, h]) => `${w}x${h}` === keep) ? keep : `${sizes.at(-1)[0]}x${sizes.at(-1)[1]}`;
 }
 fillSizes(hash.get('size'));
@@ -318,15 +328,15 @@ $('lock').onclick = async () => {
   document.body.dataset.stage = 'preview';
   previewWorker?.terminate();
   previewWorker = makeWorker();
-  busy(`Fetching ${preview[0]} × ${preview[1]} px preview from openEO…`);
+  busy(`Fetching ${preview[0]} × ${preview[1]} px (${ALL_BANDS.length} bands) preview from openEO…`);
   const t0 = performance.now();
   try {
-    const { pieces } = await fetchBands(state.session.con, {
-      level: state.level, date: state.date, frame: fp, width: preview[0], height: preview[1],
+    const { pieces, bands } = await fetchBands(state.session.con, {
+      level: state.level, date: state.date, frame: fp, width: preview[0], height: preview[1], bands: ALL_BANDS,
     });
     if (token !== previewToken) return;
-    log(`preview: openEO ${((performance.now() - t0) / 1000).toFixed(1)} s, ${(pieces.reduce((a, p) => a + p.tif.byteLength, 0) / 1e6).toFixed(1)} MB`);
-    await previewWorker.call({ type: 'load', pieces, width: preview[0], height: preview[1] }, pieces.map((p) => p.tif));
+    log(`preview: openEO ${((performance.now() - t0) / 1000).toFixed(1)} s, ${(pieces.reduce((a, p) => a + p.tif.byteLength, 0) / 1e6).toFixed(1)} MB (${bands.join(',')})`);
+    await previewWorker.call({ type: 'load', pieces, width: preview[0], height: preview[1], bandNames: bands }, pieces.map((p) => p.tif));
     state.locked.loaded = true;
     busy();
     await scheduleRender();
@@ -361,6 +371,7 @@ function wallpaperInfo(L, bbox, params) {
     height: L.size[1],
     metresPerPixel: L.footprint.widthM / L.size[0],
     look: look.name(),
+    mix: look.mixKey(),
     params,
     backend: BACKEND,
   };
@@ -377,16 +388,18 @@ $('export').onclick = async () => {
   $('downloads').textContent = '';
   const worker = makeWorker();
   const t0 = performance.now();
+  const exportBands = look.bandsForExport();
+  const mixKey = look.mixKey();
   try {
-    busy(`Fetching ${w} × ${h} px from openEO…`);
-    const { pieces, bbox } = await fetchBands(state.session.con, {
-      level: L.level, date: L.date, frame: L.footprint, width: w, height: h,
+    busy(`Fetching ${w} × ${h} px (${exportBands.join(',')}) from openEO…`);
+    const { pieces, bbox, bands } = await fetchBands(state.session.con, {
+      level: L.level, date: L.date, frame: L.footprint, width: w, height: h, bands: exportBands,
       onProgress: (done, n) => n > 1 && busy(`Fetching ${w} × ${h} px from openEO… ${done}/${n} pieces`),
     });
     const tFetch = performance.now();
-    log(`export: openEO ${((tFetch - t0) / 1000).toFixed(1)} s for ${pieces.length} piece(s)`);
+    log(`export: openEO ${((tFetch - t0) / 1000).toFixed(1)} s for ${pieces.length} piece(s) [${bands.join(',')}]`);
     busy('Rendering and encoding JPEG XL…');
-    await worker.call({ type: 'load', pieces, width: w, height: h }, pieces.map((p) => p.tif));
+    await worker.call({ type: 'load', pieces, width: w, height: h, bandNames: bands }, pieces.map((p) => p.tif));
     const p = params();
     const meta = wallpaperInfo(L, bbox, p);
     const r = await worker.call({
@@ -394,7 +407,8 @@ $('export').onclick = async () => {
       jxl: { distance: +$('distance').value, effort: +$('effort').value, exif: buildExif(meta), xmp: buildXmp(meta) },
     });
     for (const [k, v] of Object.entries(r.timings)) log(`export: ${k} ${(v / 1000).toFixed(1)} s`);
-    const name = `s2-${L.level}_${L.date}_${L.footprint.lat.toFixed(4)}_${L.footprint.lon.toFixed(4)}_${w}x${h}.jxl`;
+    const mixSuffix = mixKey === 'natural' ? '' : `_${mixKey === 'custom_rgb' ? p.customRgb.join('-') : mixKey}`;
+    const name = `s2-${L.level}_${L.date}_${L.footprint.lat.toFixed(4)}_${L.footprint.lon.toFixed(4)}_${w}x${h}${mixSuffix}.jxl`;
     const url = URL.createObjectURL(new Blob([r.jxl], { type: 'image/jxl' }));
     urls.push(url);
     $('downloads').innerHTML = '';

@@ -51,6 +51,21 @@
     <!-- 2./3. Preview + export -->
     <section class="preview">
       <p id="locked" class="info"></p>
+      <h2>Band Mix</h2>
+      <label>Combination <select id="mix"></select></label>
+      <p id="mix-desc" class="info small"></p>
+      <div id="custom-rgb" class="rgb-pickers" hidden>
+        <label>Red <select id="band-r"></select></label>
+        <label>Green <select id="band-g"></select></label>
+        <label>Blue <select id="band-b"></select></label>
+      </div>
+      <details id="remix-details">
+        <summary>Remix: stretch, pan-sharpen &amp; dispersion</summary>
+        <label>Histogram stretch (%) <output for="stretch"></output><input id="stretch" type="range" min="0" max="5" step="0.5" value="0" /></label>
+        <label>10 m Pan-sharpen (B08) <output for="pansharpen"></output><input id="pansharpen" type="range" min="0" max="1" step="0.05" value="0" /></label>
+        <label>Wavelength dispersion (px) <output for="dispersion"></output><input id="dispersion" type="range" min="0" max="8" step="0.5" value="0" /></label>
+      </details>
+
       <h2 class="with-action">Look <button id="reset" title="Back to the selected preset (double-click a slider to reset just that one)">Reset</button></h2>
       <label>Preset <select id="preset"></select></label>
       <p id="modified" class="info small" hidden>modified from preset</p>
