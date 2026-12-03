@@ -3,6 +3,7 @@
 // the interactive login. Usage: node test/app-test.mjs [url] [--lock] [--export]
 import { execFileSync } from 'node:child_process';
 import { chromium } from 'playwright-core';
+import { findChrome } from './chrome.mjs';
 
 const args = process.argv.slice(2);
 const url = args.find((a) => a.startsWith('http')) ?? 'http://localhost:1410/#ll=25.15989,-80.59605&z=11&level=L1C&date=2019-12-12&size=3840x2160';
@@ -13,7 +14,7 @@ import openeo
 c = openeo.connect('openeosh.dataspace.copernicus.eu').authenticate_oidc_refresh_token()
 print(c.auth.bearer.split('/')[-1])`], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
 
-const browser = await chromium.launch({ executablePath: '/usr/bin/google-chrome', headless: true });
+const browser = await chromium.launch({ executablePath: findChrome(), headless: true });
 const page = await browser.newPage({ viewport: { width: 1600, height: 900 } });
 page.on('console', (m) => m.type() === 'error' && console.log('console:', m.text()));
 page.on('pageerror', (e) => console.log('pageerror:', e.message));

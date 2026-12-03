@@ -228,8 +228,9 @@ auth.resume().catch((e) => log(`Could not restore the login: ${e.message ?? e}`)
 // ---------------------------------------------------------------- preview (stage 2)
 function hdrSupport() {
   const chromium = navigator.userAgentData?.brands?.some((b) => b.brand === 'Chromium') ?? false;
-  if (!chromium) {
-    return 'This browser can\'t show HDR images, so the preview is the SDR tone-mapped version. The exported JPEG XL is still HDR; use a Chromium-based browser to preview HDR.';
+  const safari = /^((?!chrome|chromium|crios|fxios|edg|android).)*safari/i.test(navigator.userAgent);
+  if (!chromium && !safari) {
+    return 'This browser can\'t show HDR images, so the preview is the SDR tone-mapped version. The exported JPEG XL is still HDR; use a Chromium-based browser or Safari to preview HDR.';
   }
   if (!matchMedia('(dynamic-range: high)').matches) {
     return 'No HDR display detected (or HDR is switched off), so the preview is the SDR tone-mapped version. The exported JPEG XL is still HDR.';

@@ -21,6 +21,7 @@ import json
 import shutil
 import struct
 import subprocess
+import sys
 import zlib
 from pathlib import Path
 
@@ -194,14 +195,21 @@ def main():
                         "--cicp", "9/16/9", "--clli", clli, hdr_png, out], check=True)
         print("wrote", out)
     else:
-        print("avifenc not found; skipping AVIF")
+        hint = " (brew install libavif)" if sys.platform == "darwin" else ""
+        print(f"avifenc not found{hint}; skipping AVIF")
     if shutil.which("cjxl"):
         out = hdr_png.with_suffix(".jxl")
         subprocess.run(["cjxl", "-d", "1", "-x", "color_space=RGB_D65_202_Rel_PeQ",
                         hdr_png, out], check=True)
         print("wrote", out)
     else:
-        print("cjxl not found; skipping JPEG XL")
+        hint = " (brew install jpeg-xl)" if sys.platform == "darwin" else ""
+        print(f"cjxl not found{hint}; skipping JPEG XL")
+    if sys.platform == "darwin" and shutil.which("sips"):
+        out = hdr_png.with_suffix(".heic")
+        subprocess.run(["sips", "-s", "format", "heic", str(hdr_png), "--out", str(out)],
+                       check=True, stdout=subprocess.DEVNULL)
+        print("wrote", out)
 
 
 if __name__ == "__main__":
