@@ -43,6 +43,7 @@
       <label>Aspect <select id="aspect"></select></label>
       <label>Resolution <select id="size"></select></label>
       <p id="footprint" class="info">—</p>
+      <button id="snap-native" title="Zoom to exact 1:1 Sentinel-2 native resolution (10 m per wallpaper pixel)">Snap to native 10 m/px</button>
       <p id="warn" class="warn" hidden></p>
       <button id="lock" class="primary" disabled>Lock in &amp; preview</button>
       <p id="tiles" class="info small"></p>
@@ -51,6 +52,21 @@
     <!-- 2./3. Preview + export -->
     <section class="preview">
       <p id="locked" class="info"></p>
+      <h2>Band Mix</h2>
+      <label>Combination <select id="mix"></select></label>
+      <p id="mix-desc" class="info small"></p>
+      <div id="custom-rgb" class="rgb-pickers" hidden>
+        <label>Red <select id="band-r"></select></label>
+        <label>Green <select id="band-g"></select></label>
+        <label>Blue <select id="band-b"></select></label>
+      </div>
+      <details id="remix-details">
+        <summary>Remix: stretch, pan-sharpen &amp; dispersion</summary>
+        <label>Histogram stretch (%) <output for="stretch"></output><input id="stretch" type="range" min="0" max="5" step="0.5" value="0" /></label>
+        <label>10 m Pan-sharpen (B08) <output for="pansharpen"></output><input id="pansharpen" type="range" min="0" max="1" step="0.05" value="0" /></label>
+        <label>Wavelength dispersion (px) <output for="dispersion"></output><input id="dispersion" type="range" min="0" max="8" step="0.5" value="0" /></label>
+      </details>
+
       <h2 class="with-action">Look <button id="reset" title="Back to the selected preset (double-click a slider to reset just that one)">Reset</button></h2>
       <label>Preset <select id="preset"></select></label>
       <p id="modified" class="info small" hidden>modified from preset</p>
@@ -85,16 +101,45 @@
       <p id="downloads"></p>
     </section>
 
+    <div id="log-bar">
+      <span>Activity log</span>
+      <div class="log-actions">
+        <button id="log-copy" class="link" title="Copy structured JSONL log">Copy</button>
+        <button id="log-save" class="link" title="Download structured JSONL log">Save</button>
+        <button id="log-clear" class="link" title="Clear log">Clear</button>
+      </div>
+    </div>
     <pre id="log"></pre>
   </aside>
 
   <main>
     <div id="map"></div>
+    <div id="map-status" hidden>
+      <span class="spinner" aria-hidden="true"></span>
+      <span id="map-status-text"></span>
+    </div>
     <div id="frame"><span id="frame-label"></span></div>
     <div id="viewer">
       <img id="hdr" alt="" />
       <canvas id="sdr"></canvas>
-      <div id="busy"></div>
+      <div id="busy" class="sr-busy"></div>
+      <div id="progress-overlay" hidden>
+        <div class="progress-card" role="status" aria-live="polite">
+          <div class="progress-head">
+            <span class="spinner" id="progress-spinner" aria-hidden="true"></span>
+            <strong id="progress-title">Working…</strong>
+            <span id="progress-elapsed">0:00</span>
+          </div>
+          <p id="progress-detail"></p>
+          <div class="progress-track">
+            <div class="progress-fill" id="progress-fill"></div>
+          </div>
+          <div id="progress-tiles"></div>
+          <div class="progress-foot">
+            <button id="progress-cancel" hidden>Cancel</button>
+          </div>
+        </div>
+      </div>
     </div>
   </main>
   <script type="module" src="/src/main.js"></script>

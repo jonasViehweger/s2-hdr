@@ -11,6 +11,7 @@
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright-core';
 import proxy from '../../proxy/worker.js';
+import { findChrome } from './chrome.mjs';
 
 const BASE = process.env.BASE ?? 'http://localhost:1410';
 const CLIENT = 'sh-b1c3a958-52d4-40fe-a333-153595d1c71e';
@@ -115,7 +116,7 @@ console.log('2. real CDSE device code + pending token, direct and via the server
 
 // ---------------------------------------------------------------- 3. page with stubbed Keycloak
 kc = stubKeycloak;
-const browser = await chromium.launch({ executablePath: process.env.CHROME ?? '/usr/bin/google-chrome' });
+const browser = await chromium.launch({ executablePath: findChrome() });
 const ctx = await browser.newContext();
 const csp = [];
 await ctx.addInitScript(() => document.addEventListener('securitypolicyviolation',

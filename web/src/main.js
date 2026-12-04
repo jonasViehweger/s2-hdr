@@ -1,17 +1,45 @@
-import { sessionFromToken, fetchBands, BACKEND } from './openeo.js';
+import { sessionFromToken, fetchBands, splitPieces, BACKEND } from './openeo.js';
 import { Auth } from './auth.js';
 import { buildExif, buildXmp } from './metadata.js';
 import { createMap, frameFootprint, MIN_S2_ZOOM } from './map.js';
 import { findAcquisition, describeDay, addDays } from './stac.js';
 import { ASPECTS, MAX_PIXELS, MAX_SIDE } from './presets.js';
+import { ALL_BANDS } from './mixes.js';
 import { initLook } from './look-ui.js';
+import { logger } from './logger.js';
 
 const $ = (id) => document.getElementById(id);
 const PREVIEW_MAX_SIDE = 1280; // long side of the uint16 preview fetched on "lock in"
 const S2_RES = 10; // m, native resolution of B02/B03/B04
 
+// ---------------------------------------------------------------- logging
+logger.attach($('log'));
+logger.info('app', `Session ${logger.session} started`, { ua: navigator.userAgent, href: location.href });
+const log = (msg, scope = 'app', data = undefined) => logger.info(scope, msg, data);
+
+$('log-copy').onclick = async () => {
+  try {
+    await navigator.clipboard.writeText(logger.toJsonl());
+    $('log-copy').textContent = 'Copied';
+    setTimeout(() => ($('log-copy').textContent = 'Copy'), 1200);
+  } catch (e) {
+    logger.warn('app', `Clipboard copy failed: ${e.message}`);
+  }
+};
+$('log-save').onclick = () => {
+  const url = URL.createObjectURL(new Blob([logger.toJsonl()], { type: 'application/x-ndjson' }));
+  Object.assign(document.createElement('a'), { href: url, download: `s2-hdr-${logger.session}.jsonl` }).click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+};
+$('log-clear').onclick = () => logger.clear();
+
 // ---------------------------------------------------------------- state
 const hash = new URLSearchParams(location.hash.slice(1));
+// No location in the URL: open on the default scene (Madagascar, L2A, 2023-05-03) at 4K.
+if (!hash.has('ll')) {
+  for (const [k, v] of Object.entries({ ll: '-15.91055,46.36419', z: '12.67', level: 'L2A', date: '2023-05-03' })) hash.set(k, v);
+}
+if (!hash.has('size')) hash.set('size', '3840x2160');
 const state = {
   session: null,
   level: hash.get('level') === 'L2A' ? 'L2A' : 'L1C',
@@ -23,20 +51,52 @@ const state = {
   locked: null, // {level, date, footprint, size, preview:[w,h]}
 };
 
-const log = (msg) => { $('log').textContent += `${msg}\n`; $('log').scrollTop = 1e9; };
 const fmtKm = (m) => (m >= 10000 ? (m / 1000).toFixed(1) : (m / 1000).toFixed(2));
+const fmtElapsed = (ms) => {
+  const s = Math.floor(ms / 1000);
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+};
 
 // ---------------------------------------------------------------- map
-const [lat0, lon0] = (hash.get('ll') ?? '25.15989,-80.59605').split(',').map(Number);
+const [lat0, lon0] = hash.get('ll').split(',').map(Number);
+let mapLoadStart = 0;
+let mapTimer = null;
+let lastMapStatus = { loading: 0, errors: 0, lastError: null };
+
+function renderMapStatus() {
+  const { loading, errors, lastError } = lastMapStatus;
+  const parts = [
+    loading ? `Loading ${loading} Sentinel-2 tile${loading > 1 ? 's' : ''}… (${fmtElapsed(Date.now() - mapLoadStart)})` : '',
+    errors ? `${errors} tile request${errors > 1 ? 's' : ''} failed: ${lastError}` : '',
+  ].filter(Boolean);
+  $('tiles').textContent = parts.join(' · ');
+  const active = loading > 0 || errors > 0;
+  $('map-status').hidden = !active;
+  $('map-status').classList.toggle('has-error', errors > 0 && loading === 0);
+  $('map-status').querySelector('.spinner').hidden = loading === 0;
+  $('map-status-text').textContent = parts.join(' · ');
+}
+
 const mapApi = createMap('map', {
   center: [lon0, lat0],
-  zoom: Number(hash.get('z') ?? 11),
+  zoom: Number(hash.get('z') ?? 12.67),
   getSession: () => state.session,
-  onTileStatus: ({ loading, errors, lastError }) => {
-    $('tiles').textContent = [
-      loading ? `loading ${loading} tile${loading > 1 ? 's' : ''} from openEO…` : '',
-      errors ? `${errors} tile request${errors > 1 ? 's' : ''} failed: ${lastError}` : '',
-    ].filter(Boolean).join(' · ');
+  onTileStatus: (st) => {
+    const wasLoading = lastMapStatus.loading > 0;
+    const prevErrors = lastMapStatus.errors;
+    lastMapStatus = st;
+    if (st.loading > 0 && !wasLoading) {
+      mapLoadStart = Date.now();
+      clearInterval(mapTimer);
+      mapTimer = setInterval(renderMapStatus, 500);
+    } else if (st.loading === 0 && wasLoading) {
+      clearInterval(mapTimer);
+      mapTimer = null;
+    }
+    if (st.errors > prevErrors) {
+      logger.warn('map', `Map tile error (${st.errors}): ${st.lastError}`);
+    }
+    renderMapStatus();
   },
 });
 const { map } = mapApi;
@@ -44,14 +104,33 @@ const { map } = mapApi;
 // ---------------------------------------------------------------- aspect / size
 for (const [name] of ASPECTS) $('aspect').add(new Option(name, name));
 $('aspect').value = ASPECTS.find(([, sizes]) => sizes.some(([w, h]) => `${w}x${h}` === hash.get('size')))?.[0] ?? '16:9';
+function sizeLabel(w, h) {
+  const long = Math.max(w, h);
+  const tag = w === 6016 && h === 3384 ? ' · 6K XDR'
+    : long >= 6000 ? ' · 6K'
+    : long >= 5120 ? ' · 5K'
+    : long >= 3840 ? ' · 4K'
+    : '';
+  return `${w} × ${h}${tag}`;
+}
 function fillSizes(keep) {
   const sizes = ASPECTS.find(([n]) => n === $('aspect').value)[1];
-  $('size').replaceChildren(...sizes.map(([w, h]) => new Option(`${w} × ${h}`, `${w}x${h}`)));
+  $('size').replaceChildren(...sizes.map(([w, h]) => new Option(sizeLabel(w, h), `${w}x${h}`)));
   $('size').value = sizes.some(([w, h]) => `${w}x${h}` === keep) ? keep : `${sizes.at(-1)[0]}x${sizes.at(-1)[1]}`;
 }
 fillSizes(hash.get('size'));
 $('aspect').onchange = () => { fillSizes(); onFrameChange(); };
 $('size').onchange = onFrameChange;
+$('snap-native').onclick = () => {
+  const [w] = state.size;
+  const px = framePx();
+  const fp = state.footprint;
+  if (!px.width || !fp) return;
+  const k = Math.cos((fp.lat * Math.PI) / 180);
+  // 1.0002 avoids floating-point rounding just below 10.0 tripping the blocky warning
+  const targetRes = ((S2_RES * w) / (px.width * k)) * 1.0002;
+  map.getView().animate({ resolution: targetRes, duration: 220 });
+};
 
 /** Largest rectangle of the wallpaper's aspect that fits the map with a margin, in CSS px. */
 function framePx() {
@@ -228,8 +307,9 @@ auth.resume().catch((e) => log(`Could not restore the login: ${e.message ?? e}`)
 // ---------------------------------------------------------------- preview (stage 2)
 function hdrSupport() {
   const chromium = navigator.userAgentData?.brands?.some((b) => b.brand === 'Chromium') ?? false;
-  if (!chromium) {
-    return 'This browser can\'t show HDR images, so the preview is the SDR tone-mapped version. The exported JPEG XL is still HDR; use a Chromium-based browser to preview HDR.';
+  const safari = /^((?!chrome|chromium|crios|fxios|edg|android).)*safari/i.test(navigator.userAgent);
+  if (!chromium && !safari) {
+    return 'This browser can\'t show HDR images, so the preview is the SDR tone-mapped version. The exported JPEG XL is still HDR; use a Chromium-based browser or Safari to preview HDR.';
   }
   if (!matchMedia('(dynamic-range: high)').matches) {
     return 'No HDR display detected (or HDR is switched off), so the preview is the SDR tone-mapped version. The exported JPEG XL is still HDR.';
@@ -237,16 +317,31 @@ function hdrSupport() {
   return null;
 }
 
-function makeWorker() {
+function makeWorker(onProgress) {
   const w = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });
   const pending = new Map();
   let id = 0;
   w.onmessage = ({ data }) => {
-    if (data.type === 'progress') return log(data.msg);
+    if (data.type === 'progress') {
+      onProgress?.(data);
+      return;
+    }
     const p = pending.get(data.id);
     if (!p) return;
     pending.delete(data.id);
-    data.type === 'error' ? p.reject(new Error(data.msg)) : p.resolve(data);
+    if (data.type === 'error') {
+      const err = new Error(data.msg);
+      if (data.stack) err.stack = data.stack;
+      p.reject(err);
+    } else {
+      p.resolve(data);
+    }
+  };
+  w.onerror = (e) => {
+    const err = new Error(e.message || 'Worker crashed');
+    logger.error('worker', err.message, { filename: e.filename, lineno: e.lineno, colno: e.colno });
+    for (const p of pending.values()) p.reject(err);
+    pending.clear();
   };
   return {
     call(msg, transfer = []) {
@@ -261,9 +356,90 @@ function makeWorker() {
 
 let previewWorker = null;
 let previewToken = 0;
+let previewAbort = null;
+let exportAbort = null;
 let rendering = false, renderAgain = false;
 let urls = [];
-const busy = (msg) => ($('busy').textContent = msg ?? '');
+
+// ---------------------------------------------------------------- Activity HUD
+const hud = (() => {
+  let startMs = 0;
+  let timer = null;
+  let tileEls = [];
+  let onCancel = null;
+
+  $('progress-cancel').onclick = () => {
+    if (onCancel) {
+      logger.warn('ui', 'Operation cancelled by user');
+      onCancel();
+    }
+  };
+
+  function setBusyBadge(msg, isError = false) {
+    $('busy').textContent = msg ?? '';
+    $('busy').classList.toggle('error', !!isError);
+  }
+
+  function start(title, { detail = '', totalTiles = 0, cancel = null, indeterminate = true } = {}) {
+    clearInterval(timer);
+    startMs = Date.now();
+    onCancel = cancel;
+    $('progress-title').textContent = title;
+    $('progress-detail').textContent = detail;
+    $('progress-elapsed').textContent = '0:00';
+    $('progress-cancel').hidden = !cancel;
+    setProgress(indeterminate ? null : 0);
+    tileEls = [];
+    $('progress-tiles').replaceChildren();
+    if (totalTiles > 1) {
+      for (let i = 0; i < totalTiles; i++) {
+        const pill = Object.assign(document.createElement('span'), {
+          className: 'tile-pill',
+          textContent: `Tile ${i + 1} · queued`,
+        });
+        tileEls.push(pill);
+        $('progress-tiles').append(pill);
+      }
+    }
+    $('progress-overlay').hidden = false;
+    setBusyBadge(detail || title, false);
+    timer = setInterval(() => {
+      $('progress-elapsed').textContent = fmtElapsed(Date.now() - startMs);
+    }, 250);
+  }
+
+  function setProgress(pct, detail) {
+    if (detail !== undefined) {
+      $('progress-detail').textContent = detail;
+      setBusyBadge(detail, false);
+    }
+    const fill = $('progress-fill');
+    if (pct == null) {
+      fill.classList.add('indeterminate');
+      fill.style.width = '';
+    } else {
+      fill.classList.remove('indeterminate');
+      fill.style.width = `${Math.max(0, Math.min(100, pct * 100)).toFixed(1)}%`;
+    }
+  }
+
+  function setTile(index, status, label) {
+    const el = tileEls[index];
+    if (!el) return;
+    el.className = `tile-pill ${status}`;
+    el.textContent = label;
+  }
+
+  function done(errorMsg = null) {
+    clearInterval(timer);
+    timer = null;
+    onCancel = null;
+    $('progress-overlay').hidden = true;
+    setBusyBadge(errorMsg ?? '', !!errorMsg);
+  }
+
+  return { start, setProgress, setTile, done, badge: setBusyBadge };
+})();
 
 // after the preview state above: initLook calls onChange (-> scheduleRender) right away
 const look = initLook(() => scheduleRender());
@@ -275,6 +451,7 @@ async function scheduleRender() {
   if (rendering) { renderAgain = true; return; }
   rendering = true;
   const hdrWhy = hdrSupport();
+  const t0 = performance.now();
   try {
     const r = await previewWorker.call({ type: 'render', params: params(), png: !hdrWhy });
     const c = $('sdr');
@@ -292,8 +469,11 @@ async function scheduleRender() {
     $('hdrwarn').hidden = !hdrWhy;
     $('hdrwarn').textContent = hdrWhy ?? '';
     state.locked.stats = r.stats;
+    logger.info('preview', `rendered ${r.width}x${r.height} (${look.mixKey()}) in ${Math.round(performance.now() - t0)} ms`, {
+      mix: look.mixKey(), peakNits: Math.round(r.stats.maxNits),
+    });
   } catch (e) {
-    log(`render failed: ${e.message}`);
+    logger.error('preview', `render failed: ${e.message}`, e);
   } finally {
     rendering = false;
     if (renderAgain) { renderAgain = false; scheduleRender(); }
@@ -302,6 +482,8 @@ async function scheduleRender() {
 
 $('lock').onclick = async () => {
   const token = ++previewToken;
+  previewAbort?.abort(new DOMException('superseded', 'AbortError'));
+  previewAbort = new AbortController();
   const [w, h] = state.size;
   const s = Math.min(1, PREVIEW_MAX_SIDE / Math.max(w, h));
   const preview = [Math.round(w * s), Math.round(h * s)];
@@ -316,30 +498,57 @@ $('lock').onclick = async () => {
   $('sdr').getContext('2d').clearRect(0, 0, $('sdr').width, $('sdr').height);
   document.body.dataset.stage = 'preview';
   previewWorker?.terminate();
-  previewWorker = makeWorker();
-  busy(`Fetching ${preview[0]} × ${preview[1]} px preview from openEO…`);
+  previewWorker = makeWorker((ev) => {
+    if (token !== previewToken) return;
+    hud.setProgress(ev.pct, ev.msg);
+  });
   const t0 = performance.now();
+  logger.info('preview', `Locking ${state.level} ${state.date} (${preview[0]}x${preview[1]} preview -> ${w}x${h} target)`, {
+    bands: ALL_BANDS, lat: fp.lat, lon: fp.lon, widthM: Math.round(fp.widthM), heightM: Math.round(fp.heightM),
+  });
+  hud.start(`Loading ${preview[0]} × ${preview[1]} preview`, {
+    detail: `Fetching ${ALL_BANDS.length} Sentinel-2 bands from openEO…`,
+    indeterminate: true,
+    cancel: () => previewAbort?.abort(new DOMException('cancelled', 'AbortError')),
+  });
   try {
-    const { pieces } = await fetchBands(state.session.con, {
-      level: state.level, date: state.date, frame: fp, width: preview[0], height: preview[1],
+    const { pieces, bands } = await fetchBands(state.session.con, {
+      level: state.level, date: state.date, frame: fp, width: preview[0], height: preview[1], bands: ALL_BANDS,
+      signal: previewAbort.signal,
+      onEvent: (ev) => {
+        if (ev.type === 'piece-retry') {
+          logger.warn('preview', `Retry ${ev.attempt} after ${ev.reason}`, ev);
+          hud.setProgress(null, `Retrying openEO fetch (attempt ${ev.attempt + 1}): ${ev.reason}`);
+        } else if (ev.type === 'piece-done') {
+          logger.info('preview', `Downloaded ${(ev.bytes / 1e6).toFixed(2)} MB in ${(ev.ms / 1000).toFixed(1)} s`, ev.tiff);
+        }
+      },
     });
     if (token !== previewToken) return;
-    log(`preview: openEO ${((performance.now() - t0) / 1000).toFixed(1)} s, ${(pieces.reduce((a, p) => a + p.tif.byteLength, 0) / 1e6).toFixed(1)} MB`);
-    await previewWorker.call({ type: 'load', pieces, width: preview[0], height: preview[1] }, pieces.map((p) => p.tif));
+    hud.setProgress(0.65, 'Decoding 7-band GeoTIFF…');
+    await previewWorker.call({ type: 'load', pieces, width: preview[0], height: preview[1], bandNames: bands }, pieces.map((p) => p.tif));
     state.locked.loaded = true;
-    busy();
+    hud.setProgress(0.9, 'Rendering initial HDR preview…');
     await scheduleRender();
+    hud.done();
+    logger.info('preview', `Preview ready in ${((performance.now() - t0) / 1000).toFixed(1)} s`);
   } catch (e) {
     if (token !== previewToken) return;
-    busy(`Preview failed: ${e.message}`);
-    log(`preview failed: ${e.message}`);
+    if (e?.name === 'AbortError') {
+      hud.done('Preview cancelled');
+      return;
+    }
+    hud.done(`Preview failed: ${e.message}`);
+    logger.error('preview', `Preview failed: ${e.message}`, e);
   }
 };
 
 $('back').onclick = () => {
   ++previewToken;
+  previewAbort?.abort(new DOMException('back', 'AbortError'));
+  exportAbort?.abort(new DOMException('back', 'AbortError'));
   document.body.dataset.stage = 'explore';
-  busy();
+  hud.done();
   map.updateSize();
 };
 
@@ -360,6 +569,7 @@ function wallpaperInfo(L, bbox, params) {
     height: L.size[1],
     metresPerPixel: L.footprint.widthM / L.size[0],
     look: look.name(),
+    mix: look.mixKey(),
     params,
     backend: BACKEND,
   };
@@ -374,26 +584,87 @@ $('export').onclick = async () => {
   urls.forEach(URL.revokeObjectURL);
   urls = [];
   $('downloads').textContent = '';
-  const worker = makeWorker();
+
+  exportAbort?.abort(new DOMException('superseded', 'AbortError'));
+  exportAbort = new AbortController();
   const t0 = performance.now();
+  const exportBands = look.bandsForExport();
+  const mixKey = look.mixKey();
+  const plannedPieces = splitPieces(w, h);
+  const totalPieces = plannedPieces.length;
+  let downloadedBytes = 0;
+  let donePieces = 0;
+
+  let worker = null;
+  const cancelExport = () => {
+    exportAbort?.abort(new DOMException('cancelled', 'AbortError'));
+    worker?.terminate();
+  };
+
+  worker = makeWorker((ev) => {
+    // Map worker phases onto the overall progress bar:
+    //   0.00–0.45: download, 0.45–0.60: decode, 0.60–0.85: render, 0.85–1.00: JXL encode (indeterminate)
+    if (ev.phase === 'decode') {
+      hud.setProgress(0.45 + 0.15 * (ev.pct ?? 0), `Step 2/4 · ${ev.msg}`);
+    } else if (ev.phase === 'render') {
+      hud.setProgress(0.60 + 0.25 * (ev.pct ?? 0), `Step 3/4 · ${ev.msg}`);
+    } else if (ev.phase === 'encode') {
+      hud.setProgress(null, `Step 4/4 · ${ev.msg}`);
+    }
+  });
+
+  logger.info('export', `Starting ${w}x${h} export (${totalPieces} tile${totalPieces > 1 ? 's' : ''}, bands: ${exportBands.join(',')}, mix: ${mixKey})`, {
+    level: L.level, date: L.date, size: [w, h], bands: exportBands, mix: mixKey, params: params(),
+  });
+  hud.start(`Exporting ${w} × ${h} HDR JPEG XL`, {
+    detail: `Step 1/4 · Downloading ${totalPieces} tile${totalPieces > 1 ? 's' : ''} (${exportBands.join(', ')})…`,
+    totalTiles: totalPieces,
+    indeterminate: false,
+    cancel: cancelExport,
+  });
+
   try {
-    busy(`Fetching ${w} × ${h} px from openEO…`);
-    const { pieces, bbox } = await fetchBands(state.session.con, {
-      level: L.level, date: L.date, frame: L.footprint, width: w, height: h,
-      onProgress: (done, n) => n > 1 && busy(`Fetching ${w} × ${h} px from openEO… ${done}/${n} pieces`),
+    const { pieces, bbox, bands } = await fetchBands(state.session.con, {
+      level: L.level, date: L.date, frame: L.footprint, width: w, height: h, bands: exportBands,
+      signal: exportAbort.signal,
+      onEvent: (ev) => {
+        const n = ev.index + 1;
+        if (ev.type === 'piece-start') {
+          hud.setTile(ev.index, 'active', `Tile ${n} ⟳${ev.attempt > 1 ? ` #${ev.attempt}` : ''}`);
+          logger.info('export', `Tile ${n}/${ev.total} fetching (${ev.width}x${ev.height}, attempt ${ev.attempt})`);
+        } else if (ev.type === 'piece-done') {
+          donePieces++;
+          downloadedBytes += ev.bytes;
+          const mb = (ev.bytes / 1e6).toFixed(1);
+          hud.setTile(ev.index, 'done', `Tile ${n} ✓ ${mb} MB`);
+          hud.setProgress(
+            0.45 * (donePieces / ev.total),
+            `Step 1/4 · Downloaded ${donePieces}/${ev.total} tiles (${(downloadedBytes / 1e6).toFixed(1)} MB)…`,
+          );
+          logger.info('export', `Tile ${n}/${ev.total} done: ${mb} MB in ${(ev.ms / 1000).toFixed(1)} s`, ev.tiff);
+        } else if (ev.type === 'piece-retry') {
+          hud.setTile(ev.index, 'retry', `Tile ${n} ↻ retry`);
+          logger.warn('export', `Tile ${n}/${ev.total} retry ${ev.attempt}: ${ev.reason}`, ev);
+        } else if (ev.type === 'piece-error') {
+          hud.setTile(ev.index, 'error', `Tile ${n} ✕`);
+          logger.error('export', `Tile ${n}/${ev.total} failed: ${ev.reason}`, ev);
+        }
+      },
     });
     const tFetch = performance.now();
-    log(`export: openEO ${((tFetch - t0) / 1000).toFixed(1)} s for ${pieces.length} piece(s)`);
-    busy('Rendering and encoding JPEG XL…');
-    await worker.call({ type: 'load', pieces, width: w, height: h }, pieces.map((p) => p.tif));
+    logger.info('export', `Download complete: ${pieces.length} tile(s), ${(downloadedBytes / 1e6).toFixed(1)} MB in ${((tFetch - t0) / 1000).toFixed(1)} s`);
+    hud.setProgress(0.45, `Step 2/4 · Decoding & stitching ${pieces.length} GeoTIFF piece(s)…`);
+    const loadRes = await worker.call({ type: 'load', pieces, width: w, height: h, bandNames: bands }, pieces.map((p) => p.tif));
+    logger.info('export', `Decoded & stitched in ${(loadRes.ms / 1000).toFixed(1)} s`);
     const p = params();
     const meta = wallpaperInfo(L, bbox, p);
     const r = await worker.call({
       type: 'export', params: p,
       jxl: { distance: +$('distance').value, effort: +$('effort').value, exif: buildExif(meta), xmp: buildXmp(meta) },
     });
-    for (const [k, v] of Object.entries(r.timings)) log(`export: ${k} ${(v / 1000).toFixed(1)} s`);
-    const name = `s2-${L.level}_${L.date}_${L.footprint.lat.toFixed(4)}_${L.footprint.lon.toFixed(4)}_${w}x${h}.jxl`;
+    for (const [k, v] of Object.entries(r.timings)) logger.info('export', `${k}: ${(v / 1000).toFixed(1)} s`);
+    const mixSuffix = mixKey === 'natural' ? '' : `_${mixKey === 'custom_rgb' ? p.customRgb.join('-') : mixKey}`;
+    const name = `s2-${L.level}_${L.date}_${L.footprint.lat.toFixed(4)}_${L.footprint.lon.toFixed(4)}_${w}x${h}${mixSuffix}.jxl`;
     const url = URL.createObjectURL(new Blob([r.jxl], { type: 'image/jxl' }));
     urls.push(url);
     $('downloads').innerHTML = '';
@@ -401,14 +672,20 @@ $('export').onclick = async () => {
     $('downloads').append('Saved ', a, ` (${(r.jxl.byteLength / 1e6).toFixed(2)} MB, peak ${r.stats.maxNits.toFixed(0)} nits). ` +
       'Click the name to download it again.');
     a.click(); // start the download right away; the link stays as a fallback
-    log(`export: total ${((performance.now() - t0) / 1000).toFixed(1)} s`);
+    const totalSec = ((performance.now() - t0) / 1000).toFixed(1);
+    logger.info('export', `Export finished: ${name} (${(r.jxl.byteLength / 1e6).toFixed(2)} MB, peak ${r.stats.maxNits.toFixed(0)} nits) in ${totalSec} s`);
     window.__export = { bytes: r.jxl.byteLength, stats: r.stats, name };
-    busy();
+    hud.done();
   } catch (e) {
-    busy(`Export failed: ${e.message}`);
-    log(`export failed: ${e.message}`);
+    if (e?.name === 'AbortError') {
+      hud.done('Export cancelled');
+      logger.warn('export', 'Export cancelled');
+    } else {
+      hud.done(`Export failed: ${e.message}`);
+      logger.error('export', `Export failed: ${e.message}`, e);
+    }
   } finally {
-    worker.terminate();
+    worker?.terminate();
     btn.disabled = false;
   }
 };

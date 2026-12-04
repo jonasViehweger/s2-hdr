@@ -17,7 +17,12 @@ fi
 ROOT="$(cd ../.. && pwd)"
 mkdir -p "$ROOT/web/src/wasm"
 
-docker run --rm -u "$(id -u):$(id -g)" -e EM_CACHE=/src/wasm/jxl/.emcache \
+DOCKER_PLATFORM=()
+if [ "$(uname -m)" != "x86_64" ]; then
+  DOCKER_PLATFORM=(--platform linux/amd64)
+fi
+
+docker run --rm "${DOCKER_PLATFORM[@]}" -u "$(id -u):$(id -g)" -e EM_CACHE=/src/wasm/jxl/.emcache \
   -v "$ROOT":/src -w /src/wasm/jxl "$EMSDK_IMAGE" bash -euc '
 SIMD="-msimd128"
 emcmake cmake -S libjxl -B build \

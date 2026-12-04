@@ -6,5 +6,7 @@ wasm/jxl/libjxl/
 wasm/jxl/build/
 wasm/jxl/.emcache/
 node_modules/
+bun.lock
 web/dist/
 .wrangler/
+logs/
