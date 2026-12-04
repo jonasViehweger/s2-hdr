@@ -9,6 +9,7 @@
 // - collection ids are Sentinel Hub style (`sentinel-2-l1c`), as used by Copernicus Browser.
 import { OpenEO } from '@openeo/js-client';
 import proj4 from 'proj4';
+import { validateTiff } from './tiff.js';
 
 export const BACKEND = 'https://openeosh.dataspace.copernicus.eu';
 export const COLLECTION = { L1C: 'sentinel-2-l1c', L2A: 'sentinel-2-l2a' };
@@ -51,7 +52,14 @@ export async function computeResult(con, processGraph, signal) {
     err.status = res.status;
     throw err;
   }
-  return res.blob();
+  const blob = await res.blob();
+  const expectedLen = Number(res.headers.get('content-length'));
+  if (expectedLen > 0 && blob.size !== expectedLen) {
+    const err = new Error(`Truncated openEO response (${blob.size}/${expectedLen} bytes)`);
+    err.retryable = true;
+    throw err;
+  }
+  return blob;
 }
 
 const dayExtent = (date) => [`${date}T00:00:00Z`, `${date}T23:59:59Z`];
@@ -147,25 +155,39 @@ const sleep = (ms, signal) => new Promise((resolve, reject) => {
   signal?.addEventListener('abort', () => { clearTimeout(t); reject(signal.reason); }, { once: true });
 });
 
-async function computeWithRetry(con, graph, signal, retries = 3) {
-  for (let attempt = 0; ; attempt++) {
+async function fetchPieceWithRetry(con, graph, piece, index, total, signal, onEvent, retries = 3) {
+  for (let attempt = 1; ; attempt++) {
+    const t0 = performance.now();
+    onEvent?.({ type: 'piece-start', index, total, attempt, width: piece.width, height: piece.height });
     try {
-      return await computeResult(con, graph, signal);
+      const blob = await computeResult(con, graph, signal);
+      const buf = await blob.arrayBuffer();
+      const tiff = await validateTiff(buf, piece.width, piece.height);
+      onEvent?.({
+        type: 'piece-done', index, total, attempt, bytes: buf.byteLength, ms: Math.round(performance.now() - t0), tiff,
+      });
+      return buf;
     } catch (e) {
-      const transient = e.status === 429 || (e.status >= 502 && e.status <= 504);
-      if (!transient || attempt >= retries || signal?.aborted) throw e;
-      await sleep(1500 * 2 ** attempt, signal);
+      const transient = e.retryable || e.status === 429 || (e.status >= 502 && e.status <= 504);
+      if (!transient || attempt > retries || signal?.aborted) {
+        onEvent?.({ type: 'piece-error', index, total, attempt, status: e.status, reason: e.message });
+        throw e;
+      }
+      const delayMs = 1500 * 2 ** (attempt - 1);
+      onEvent?.({ type: 'piece-retry', index, total, attempt, status: e.status, reason: e.message, delayMs });
+      await sleep(delayMs, signal);
     }
   }
 }
 
 /**
  * Fetch the requested bands for `frame` ({lon, lat, widthM, heightM}) at width x height px, in pieces.
- * Concurrency is capped (default 2) so 6K multi-piece exports don't trip CDSE rate limits.
+ * Concurrency is capped (default 2) so 6K multi-piece exports don't trip CDSE rate limits, and
+ * truncated GeoTIFF pieces are automatically validated and retried.
  * @returns {Promise<{pieces: {x, y, width, height, tif: ArrayBuffer}[], bbox, bands: string[]}>}
  */
 export async function fetchBands(con, {
-  level, date, frame, width, height, bands = ['B02', 'B03', 'B04'], concurrency = 2, onProgress, signal,
+  level, date, frame, width, height, bands = ['B02', 'B03', 'B04'], concurrency = 2, onProgress, onEvent, signal,
 }) {
   const bbox = utmBbox(frame.lon, frame.lat, frame.widthM, frame.heightM);
   const resX = (bbox.east - bbox.west) / width, resY = (bbox.north - bbox.south) / height;
@@ -186,8 +208,10 @@ export async function fetchBands(con, {
         south: bbox.north - (p.y + p.height) * resY,
         crs: bbox.crs,
       };
-      const blob = await computeWithRetry(con, bandsGraph(level, date, pb, p.width, p.height, bands), signal);
-      out[idx] = { ...p, tif: await blob.arrayBuffer() };
+      const tif = await fetchPieceWithRetry(
+        con, bandsGraph(level, date, pb, p.width, p.height, bands), p, idx, pieces.length, signal, onEvent,
+      );
+      out[idx] = { ...p, tif };
       onProgress?.(++done, pieces.length);
     }
   }

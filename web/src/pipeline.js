@@ -252,7 +252,10 @@ export function render(bands, width, height, params = {}) {
   const loR = stretchBounds ? stretchBounds[2][0] : 0;
   const scR = stretchBounds ? stretchBounds[2][1] : 1;
 
+  const progressStep = p.onProgress ? Math.max(1, Math.floor(height / 20)) : 0;
+
   for (let y = 0, i = 0; y < height; y++) {
+    if (progressStep && (y % progressStep === 0)) p.onProgress(y / height);
     for (let x = 0; x < width; x++, i++) {
       if (sdr) sdr[4 * i + 3] = 255;
       const rgb = samplePx(i, x, y);
@@ -309,6 +312,7 @@ export function render(bands, width, height, params = {}) {
       }
     }
   }
+  p.onProgress?.(1);
   return {
     hdr,
     sdr,
