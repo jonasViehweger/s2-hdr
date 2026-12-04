@@ -35,6 +35,11 @@ $('log-clear').onclick = () => logger.clear();
 
 // ---------------------------------------------------------------- state
 const hash = new URLSearchParams(location.hash.slice(1));
+// No location in the URL: open on the default scene (Madagascar, L2A, 2023-05-03) at 4K.
+if (!hash.has('ll')) {
+  for (const [k, v] of Object.entries({ ll: '-15.91055,46.36419', z: '12.67', level: 'L2A', date: '2023-05-03' })) hash.set(k, v);
+}
+if (!hash.has('size')) hash.set('size', '3840x2160');
 const state = {
   session: null,
   level: hash.get('level') === 'L2A' ? 'L2A' : 'L1C',
@@ -53,7 +58,7 @@ const fmtElapsed = (ms) => {
 };
 
 // ---------------------------------------------------------------- map
-const [lat0, lon0] = (hash.get('ll') ?? '25.15989,-80.59605').split(',').map(Number);
+const [lat0, lon0] = hash.get('ll').split(',').map(Number);
 let mapLoadStart = 0;
 let mapTimer = null;
 let lastMapStatus = { loading: 0, errors: 0, lastError: null };
@@ -74,7 +79,7 @@ function renderMapStatus() {
 
 const mapApi = createMap('map', {
   center: [lon0, lat0],
-  zoom: Number(hash.get('z') ?? 11),
+  zoom: Number(hash.get('z') ?? 12.67),
   getSession: () => state.session,
   onTileStatus: (st) => {
     const wasLoading = lastMapStatus.loading > 0;
